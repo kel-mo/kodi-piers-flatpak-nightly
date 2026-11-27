@@ -1,0 +1,283 @@
+name: Nightly tv.kodi.Kodi
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Flatpak tree to build (empty = vars.NIGHTLY_REPOSITORY, else flathub/tv.kodi.Kodi)
+        type: string
+        default: ''
+      branch:
+        description: Its branch (empty = vars.NIGHTLY_BRANCH, else beta)
+        type: string
+        default: ''
+      kodi_branch:
+        description: Kodi branch whose head is built (empty = vars.NIGHTLY_KODI_BRANCH, else Piers)
+        type: string
+        default: ''
+      stop_at:
+        description: Stop the build before this module, to finish a cold start over several runs
+        type: string
+        default: ''
+  schedule:
+    # daily, off the hour; GitHub often starts scheduled runs hours late, and only from the default branch
+    - cron: '17 16 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      # scheduled runs have no inputs, so the repository variables carry each repo's target
+      TARGET_REPOSITORY: ${{ inputs.repository || vars.NIGHTLY_REPOSITORY || 'flathub/tv.kodi.Kodi' }}
+      TARGET_BRANCH: ${{ inputs.branch || vars.NIGHTLY_BRANCH || 'beta' }}
+      KODI_BRANCH: ${{ inputs.kodi_branch || vars.NIGHTLY_KODI_BRANCH || 'Piers' }}
+      STOP_AT: ${{ inputs.stop_at }}
+      STATE_DIR: ${{ github.workspace }}/state
+      TOOLS: ${{ github.workspace }}/nightly/tools
+    defaults:
+      run:
+        shell: bash
+        working-directory: tree
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: nightly
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.TARGET_REPOSITORY }}
+          ref: ${{ env.TARGET_BRANCH }}
+          path: tree
+          persist-credentials: false
+
+      - name: Note the tree
+        id: base
+        run: |
+          git log -1 --format='%H %s'
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install flatpak, flatpak-builder, the checker and uv
+        working-directory: .
+        run: |
+          # bwrap needs unprivileged user namespaces
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          sudo apt-get update || true
+          sudo apt-get install -y flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder org.flathub.flatpak-external-data-checker
+          pipx install uv
+          bin=$(pipx environment --value PIPX_BIN_DIR)
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/uv" --version
+          df -h /
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            state/cache
+            state/ccache
+            state/checksums
+            state/downloads
+          key: nightly-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nightly-${{ runner.arch }}-
+
+      # keeps one cache entry well under a repo's 10 GB; the full set needs about 3.4 GiB of ccache
+      - name: Cap ccache
+        working-directory: .
+        run: mkdir -p "$STATE_DIR/ccache" && printf 'max_size = 4G\n' > "$STATE_DIR/ccache/ccache.conf"
+
+      # the release prep from the tree's README: sources, add-ons, then Kodi, one commit each
+      - name: Update the sources
+        id: sources
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # once more after a minute: it talks to many hosts
+        run: make update-sources || { echo "::warning::update-sources failed, retrying"; sleep 60; make update-sources; }
+
+      - name: Commit the source updates
+        if: always() && steps.base.outcome == 'success'
+        env:
+          OUTCOME: ${{ steps.sources.outcome }}
+        run: '"$TOOLS/commit-step.sh" "$OUTCOME" fedc'
+
+      - name: Update the add-ons
+        id: addons
+        continue-on-error: true
+        timeout-minutes: 40
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          make update-addons && exit 0
+          echo "::warning::update-addons failed, retrying from a clean tree"
+          git reset -q --hard HEAD && git clean -fdq
+          sleep 60
+          make update-addons
+
+      - name: Commit the add-on updates
+        if: always() && steps.base.outcome == 'success'
+        env:
+          OUTCOME: ${{ steps.addons.outcome }}
+        run: '"$TOOLS/commit-step.sh" "$OUTCOME" "addons: update to latest upstream"'
+
+      - name: Move Kodi to the head of its branch
+        id: kodi
+        continue-on-error: true
+        run: |
+          out=$(python3 -I "$TOOLS/kodi_head.py" "$KODI_BRANCH")
+          read -r old new <<< "$out"
+          echo "Kodi $old -> $new"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the Kodi move
+        if: always() && steps.base.outcome == 'success'
+        env:
+          OUTCOME: ${{ steps.kodi.outcome }}
+          NEW: ${{ steps.kodi.outputs.new }}
+        run: '"$TOOLS/commit-step.sh" "$OUTCOME" "kodi: update to githash ${NEW:0:10}"'
+
+      - name: Lint the checker data
+        id: lint
+        continue-on-error: true
+        run: flatpak run --filesystem="$PWD" org.flathub.flatpak-external-data-checker --lint tv.kodi.Kodi.yml
+
+      # fetching apart from the build, so a mirror timeout reads as one, and retried
+      - name: Fetch the sources
+        id: fetch
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          for i in 1 2 3; do
+            dbus-run-session -- flatpak run org.flatpak.Builder --user --install-deps-from=flathub --download-only \
+              --state-dir="$STATE_DIR" build-dir tv.kodi.Kodi.yml && exit 0
+            echo "::warning::fetch attempt $i failed"
+            [ "$i" = 3 ] || sleep 60
+          done
+          exit 1
+
+      - name: Build
+        id: build
+        if: steps.fetch.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 250
+        # Builder runs flatpak on the host over the session bus, which a runner doesn't have
+        run: |
+          [[ $STOP_AT =~ ^[A-Za-z0-9._+-]*$ ]] || { echo "bad stop_at: $STOP_AT"; exit 1; }
+          dbus-run-session -- make build BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download${STOP_AT:+ --stop-at=$STOP_AT}"
+
+      - name: Disk use
+        if: always()
+        working-directory: .
+        run: |
+          df -h / && du -sh state/* tree/build-dir tree/repo 2>/dev/null || true
+          # anything the build left running or mounted, for a timed-out run
+          ps -ef | grep -E '[b]wrap|[r]ofiles|[n]inja|[c]c1' || true
+          mount | grep fuse || true
+
+      - name: ccache stats
+        if: always() && steps.build.outcome != 'skipped'
+        # zeroed after printing, so the next run shows only its own
+        run: |
+          sdk=org.freedesktop.Sdk//$(sed -n "s/^runtime-version: '\(.*\)'/\1/p" tv.kodi.Kodi.yml)
+          cc() { flatpak run --user --filesystem="$STATE_DIR/ccache" --env=CCACHE_DIR="$STATE_DIR/ccache" --command=ccache "$sdk" "$@"; }
+          cc -p | grep -v '(default)' || true
+          cc -sv && cc -z || true
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.fetch.outcome != 'skipped'
+        with:
+          path: |
+            state/cache
+            state/ccache
+            state/checksums
+            state/downloads
+          key: nightly-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # as users get it: from the built repo, on the Platform runtime, every add-on extension
+      - name: Install the build
+        id: install
+        if: steps.build.outcome == 'success' && env.STOP_AT == ''
+        continue-on-error: true
+        run: |
+          flatpak remote-add --user --no-gpg-verify nightly "$PWD/repo"
+          mapfile -t refs < <(flatpak remote-ls --user nightly --columns=ref | grep -v -E '\.(Debug|Locale)/')
+          flatpak install --user -y --noninteractive nightly "${refs[@]}"
+          echo "installed ${#refs[@]} refs"
+          app=$(printf '%s\n' "${refs[@]}" | grep '^app/tv\.kodi\.Kodi/')
+          echo "app=tv.kodi.Kodi//${app##*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Check the add-on libraries
+        id: health
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        env:
+          APP: ${{ steps.install.outputs.app }}
+        run: |
+          set -o pipefail
+          flatpak run --user --command=python3 --filesystem="$TOOLS:ro" "$APP" \
+            -I "$TOOLS/check_addons.py" | tee "$RUNNER_TEMP/health.txt"
+
+      - name: Pack the repo
+        id: pack
+        if: steps.build.outcome == 'success' && env.STOP_AT == ''
+        run: |
+          tar -cf "$RUNNER_TEMP/kodi-repo.tar" repo
+          kodi=$(python3 -I "$TOOLS/kodi_head.py" --current)
+          echo "name=tv.kodi.Kodi-${TARGET_BRANCH//\//-}-${kodi:0:10}-$RUNNER_ARCH-repo" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.pack.outcome == 'success'
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: ${{ runner.temp }}/kodi-repo.tar
+          retention-days: 7
+
+      - name: Write the patch series
+        id: patches
+        if: always() && steps.base.outcome == 'success'
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/patches"
+          git format-patch -q --base="$BASE" -o "$RUNNER_TEMP/patches" "$BASE"..HEAD
+          ls "$RUNNER_TEMP/patches"
+          echo "count=$(git rev-list --count "$BASE"..HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.patches.outputs.count != '' && steps.patches.outputs.count != '0'
+        with:
+          name: patches
+          path: ${{ runner.temp }}/patches
+          retention-days: 7
+
+      - name: Summary and verdict
+        if: always() && steps.base.outcome == 'success'
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+          OUT_SOURCES: ${{ steps.sources.outcome }}
+          OUT_ADDONS: ${{ steps.addons.outcome }}
+          OUT_KODI: ${{ steps.kodi.outcome }}
+          OUT_LINT: ${{ steps.lint.outcome }}
+          OUT_FETCH: ${{ steps.fetch.outcome }}
+          OUT_BUILD: ${{ steps.build.outcome }}
+          OUT_INSTALL: ${{ steps.install.outcome }}
+          OUT_HEALTH: ${{ steps.health.outcome }}
+          # any other step that failed outright
+          JOB_STATUS: ${{ job.status }}
+          KODI_OLD: ${{ steps.kodi.outputs.old }}
+          KODI_NEW: ${{ steps.kodi.outputs.new }}
+          HEALTH_FILE: ${{ runner.temp }}/health.txt
+        run: python3 -I "$TOOLS/summary.py"
