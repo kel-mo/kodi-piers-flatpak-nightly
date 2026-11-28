@@ -72,11 +72,6 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-          # let fusermount3 take rofiles-fuse's socket from the Builder sandbox (LP: #2120439)
-          if [ -e /etc/apparmor.d/fusermount3 ]; then
-            { echo 'unix (receive, send) type=stream,' | sudo tee /etc/apparmor.d/local/fusermount3 &&
-              sudo apparmor_parser -r /etc/apparmor.d/fusermount3; } || echo "::warning::fusermount3 AppArmor rule not added"
-          fi
           sudo apt-get update || true
           sudo apt-get install -y flatpak
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -86,6 +81,22 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
           "$bin/uv" --version
           df -h /
+
+      # fusermount3's AppArmor profile won't take rofiles-fuse's socket from the Builder sandbox; the rule goes in only while a test mount fails
+      # https://bugs.launchpad.net/ubuntu/+source/apparmor/+bug/2120439
+      - name: Let rofiles-fuse mount
+        working-directory: .
+        run: |
+          d=$RUNNER_TEMP/rofiles-test
+          mkdir -p "$d/src" "$d/mnt"
+          mount_test() {
+            dbus-run-session -- flatpak run --command=sh org.flatpak.Builder -c 'rofiles-fuse "$1" "$2" && fusermount -u "$2"' sh "$d/src" "$d/mnt"
+          }
+          mount_test && exit 0
+          echo "::warning::LP: #2120439 still there, allowing fusermount3 the socket"
+          echo 'unix (receive, send) type=stream,' | sudo tee /etc/apparmor.d/local/fusermount3
+          sudo apparmor_parser -r /etc/apparmor.d/fusermount3
+          mount_test
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
