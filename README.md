@@ -57,6 +57,8 @@ the job allows, so it can be primed in two runs, the first with `stop_at`.
   tree commit it started from
 - `tv.kodi.Kodi-<branch>-<kodi>-<arch>-repo`: the built flatpak repo, kept for
   seven days
+- `build-logs`: the builder's output, plus the configure logs of a module that
+  failed, kept for seven days
 - the run summary: the starting commit, what each step changed and how it
   went, and whether the night was green
 
