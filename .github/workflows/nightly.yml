@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   nightly:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 355
     env:
       # scheduled runs have no inputs, so the repository variables carry each repo's target
