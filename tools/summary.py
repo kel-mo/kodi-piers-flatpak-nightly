@@ -60,6 +60,9 @@ if carries and os.path.exists(carries):
     # a conflict, or a check that couldn't run (a warning, the build decides)
     if lines and (outcome["carries"] == "failure" or lines[-1].startswith("::warning::")):
         change["carries"] = lines[-1].removeprefix("::warning::")
+if env("BUILD_STOP") and not stop_at and outcome["build"] == "success":
+    change["build"] = (f"stopped before `{env('BUILD_STOP')}`, as Kodi's patches don't apply: "
+                       "everything before it was built, Kodi and the install and add-on checks weren't")
 health = env("HEALTH_FILE", "")
 if health and os.path.exists(health):
     with open(health) as f:

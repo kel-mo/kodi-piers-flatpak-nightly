@@ -168,10 +168,19 @@ jobs:
         continue-on-error: true
         run: flatpak run --filesystem="$PWD" org.flathub.flatpak-external-data-checker --lint tv.kodi.Kodi.yml
 
+      # a patch Kodi no longer takes: build everything before kodi, so the other updates are still tested
+      - name: Decide where the build stops
+        id: stop
+        env:
+          CARRIES: ${{ steps.carries.outputs.result }}
+        run: |
+          at=$STOP_AT
+          [ "$CARRIES" != conflict ] || [ -n "$at" ] || at=kodi
+          echo "at=$at" >> "$GITHUB_OUTPUT"
+
       # fetching apart from the build, so a mirror timeout reads as one, and retried
       - name: Fetch the sources
         id: fetch
-        if: steps.carries.outputs.result != 'conflict'
         continue-on-error: true
         timeout-minutes: 30
         run: |
@@ -188,10 +197,12 @@ jobs:
         if: steps.fetch.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 250
+        env:
+          STOP: ${{ steps.stop.outputs.at }}
         # Builder runs flatpak on the host over the session bus, which a runner doesn't have
         run: |
-          [[ $STOP_AT =~ ^[A-Za-z0-9._+-]*$ ]] || { echo "bad stop_at: $STOP_AT"; exit 1; }
-          dbus-run-session -- make build BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download${STOP_AT:+ --stop-at=$STOP_AT}"
+          [[ $STOP =~ ^[A-Za-z0-9._+-]*$ ]] || { echo "bad stop_at: $STOP"; exit 1; }
+          dbus-run-session -- make build BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download${STOP:+ --stop-at=$STOP}"
 
       - name: Disk use
         if: always()
@@ -224,7 +235,7 @@ jobs:
       # as users get it: from the built repo, on the Platform runtime, every add-on extension
       - name: Install the build
         id: install
-        if: steps.build.outcome == 'success' && env.STOP_AT == ''
+        if: steps.build.outcome == 'success' && steps.stop.outputs.at == ''
         continue-on-error: true
         run: |
           flatpak remote-add --user --no-gpg-verify nightly "$PWD/repo"
@@ -247,7 +258,7 @@ jobs:
 
       - name: Pack the repo
         id: pack
-        if: steps.build.outcome == 'success' && env.STOP_AT == ''
+        if: steps.build.outcome == 'success' && steps.stop.outputs.at == ''
         run: |
           tar -cf "$RUNNER_TEMP/kodi-repo.tar" repo
           kodi=$(python3 -I "$TOOLS/kodi_head.py" --current)
@@ -286,6 +297,7 @@ jobs:
           OUT_ADDONS: ${{ steps.addons.outcome }}
           OUT_KODI: ${{ steps.kodi.outcome }}
           OUT_CARRIES: ${{ steps.carries.outcome }}
+          BUILD_STOP: ${{ steps.stop.outputs.at }}
           CARRIES_FILE: ${{ runner.temp }}/carries.txt
           OUT_LINT: ${{ steps.lint.outcome }}
           OUT_FETCH: ${{ steps.fetch.outcome }}
