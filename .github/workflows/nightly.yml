@@ -72,9 +72,10 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-          # Ubuntu's fusermount3 profile stops rofiles-fuse mounting from the Builder sandbox
+          # let fusermount3 take rofiles-fuse's socket from the Builder sandbox (LP: #2120439)
           if [ -e /etc/apparmor.d/fusermount3 ]; then
-            sudo apparmor_parser -R /etc/apparmor.d/fusermount3 || echo "::warning::fusermount3 AppArmor profile not unloaded"
+            { echo 'unix (receive, send) type=stream,' | sudo tee /etc/apparmor.d/local/fusermount3 &&
+              sudo apparmor_parser -r /etc/apparmor.d/fusermount3; } || echo "::warning::fusermount3 AppArmor rule not added"
           fi
           sudo apt-get update || true
           sudo apt-get install -y flatpak
