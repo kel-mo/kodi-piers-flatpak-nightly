@@ -11,6 +11,7 @@ STEPS = [
     ("sources", "Sources (make update-sources)"),
     ("addons", "Add-ons (make update-addons)"),
     ("kodi", f"Kodi (head of {env('KODI_BRANCH', '?')})"),
+    ("carries", "Kodi's patches on that commit"),
     ("lint", "Checker lint"),
     ("fetch", "Fetch the sources"),
     ("build", "Build (make build, kodi-test, metainfo)"),
@@ -44,10 +45,21 @@ for line in commits.splitlines():
         ids = sorted({p.split("/")[1] for p in git("show", "--name-only", "--format=", sha).splitlines()
                       if p.startswith("addons/") and p.count("/") >= 2})
         change["addons"] = f"{len(ids)} add-ons: " + ", ".join(ids)
+    elif subject.startswith("kodi: drop"):
+        names = sorted(os.path.basename(p) for p in git("show", "--name-only", "--format=", sha).splitlines()
+                       if p.endswith(".patch"))
+        change["carries"] = "dropped, already in Kodi: " + ", ".join(names)
     elif subject.startswith("kodi:"):
         old, new = env("KODI_OLD", ""), env("KODI_NEW", "")
         change["kodi"] = (f"[{old[:10]} → {new[:10]}](https://github.com/xbmc/xbmc/compare/{old}...{new})"
                           if old and new else subject)
+carries = env("CARRIES_FILE", "")
+if carries and os.path.exists(carries):
+    with open(carries) as f:
+        lines = f.read().strip().splitlines()
+    # a conflict, or a check that couldn't run (a warning, the build decides)
+    if lines and (outcome["carries"] == "failure" or lines[-1].startswith("::warning::")):
+        change["carries"] = lines[-1].removeprefix("::warning::")
 health = env("HEALTH_FILE", "")
 if health and os.path.exists(health):
     with open(health) as f:

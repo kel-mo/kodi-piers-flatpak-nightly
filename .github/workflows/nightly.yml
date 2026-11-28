@@ -149,6 +149,20 @@ jobs:
           NEW: ${{ steps.kodi.outputs.new }}
         run: '"$TOOLS/commit-step.sh" "$OUTCOME" "kodi: update to githash ${NEW:0:10}"'
 
+      # Kodi's patches on the new commit: ones it already has are dropped, one that no longer applies
+      # ends the night here rather than hours into the build
+      - name: Check Kodi's patches
+        id: carries
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python3 -I "$TOOLS/kodi_patches.py" | tee "$RUNNER_TEMP/carries.txt"
+
+      - name: Commit the dropped patches
+        if: always() && steps.base.outcome == 'success'
+        env:
+          OUTCOME: ${{ steps.carries.outcome }}
+        run: '"$TOOLS/commit-step.sh" "$OUTCOME" "kodi: drop patches merged upstream"'
+
       - name: Lint the checker data
         id: lint
         continue-on-error: true
@@ -157,6 +171,7 @@ jobs:
       # fetching apart from the build, so a mirror timeout reads as one, and retried
       - name: Fetch the sources
         id: fetch
+        if: steps.carries.outputs.result != 'conflict'
         continue-on-error: true
         timeout-minutes: 30
         run: |
@@ -270,6 +285,8 @@ jobs:
           OUT_SOURCES: ${{ steps.sources.outcome }}
           OUT_ADDONS: ${{ steps.addons.outcome }}
           OUT_KODI: ${{ steps.kodi.outcome }}
+          OUT_CARRIES: ${{ steps.carries.outcome }}
+          CARRIES_FILE: ${{ runner.temp }}/carries.txt
           OUT_LINT: ${{ steps.lint.outcome }}
           OUT_FETCH: ${{ steps.fetch.outcome }}
           OUT_BUILD: ${{ steps.build.outcome }}

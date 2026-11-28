@@ -14,6 +14,17 @@ of its branch, and commits each step on its own: `fedc: update ...`,
 `addons: update to latest upstream` and `kodi: update to githash ...`. A step
 that fails is recorded and the rest still run.
 
+Next it applies Kodi's patches to the new commit, as the build will. A patch
+Kodi already has (it applies cleanly in reverse) is dropped in its own commit,
+`kodi: drop patches merged upstream`, with any comment lines directly above
+its entry. One that no longer applies ends the night right there, named in
+the summary, instead of hours into the build. If the check can't run (no
+source for the commit, or a patch entry form it doesn't handle), the night
+says so and builds anyway. A
+patch that upstream took in a reworked form can still apply on top and isn't
+caught, and a patch file holding several commits of which upstream took only
+some shows up as one that no longer applies.
+
 It then lints the checker data, fetches every source (retried, so a slow
 mirror reads as a fetch failure rather than a build failure) and runs the
 tree's `make build`, which includes kodi-test and the metainfo validation.
