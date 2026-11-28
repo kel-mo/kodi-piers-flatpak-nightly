@@ -72,6 +72,10 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+          # Ubuntu's fusermount3 profile stops rofiles-fuse mounting from the Builder sandbox
+          if [ -e /etc/apparmor.d/fusermount3 ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/fusermount3 || echo "::warning::fusermount3 AppArmor profile not unloaded"
+          fi
           sudo apt-get update || true
           sudo apt-get install -y flatpak
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -199,10 +203,10 @@ jobs:
         timeout-minutes: 250
         env:
           STOP: ${{ steps.stop.outputs.at }}
-        # Builder runs flatpak on the host over the session bus, which a runner doesn't have; rofiles-fuse fails on 26.04
+        # Builder runs flatpak on the host over the session bus, which a runner doesn't have
         run: |
           [[ $STOP =~ ^[A-Za-z0-9._+-]*$ ]] || { echo "bad stop_at: $STOP"; exit 1; }
-          dbus-run-session -- make build BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download --disable-rofiles-fuse${STOP:+ --stop-at=$STOP}"
+          dbus-run-session -- make build BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download${STOP:+ --stop-at=$STOP}"
 
       - name: Disk use
         if: always()
