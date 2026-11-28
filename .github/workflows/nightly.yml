@@ -199,10 +199,10 @@ jobs:
         timeout-minutes: 250
         env:
           STOP: ${{ steps.stop.outputs.at }}
-        # Builder runs flatpak on the host over the session bus, which a runner doesn't have
+        # Builder runs flatpak on the host over the session bus, which a runner doesn't have; rofiles-fuse fails on 26.04
         run: |
           [[ $STOP =~ ^[A-Za-z0-9._+-]*$ ]] || { echo "bad stop_at: $STOP"; exit 1; }
-          dbus-run-session -- make build BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download${STOP:+ --stop-at=$STOP}"
+          dbus-run-session -- make build BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download --disable-rofiles-fuse${STOP:+ --stop-at=$STOP}"
 
       - name: Disk use
         if: always()
