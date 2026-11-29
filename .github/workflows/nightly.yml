@@ -212,7 +212,7 @@ jobs:
         id: build
         if: steps.fetch.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 250
+        timeout-minutes: 300
         env:
           STOP: ${{ steps.stop.outputs.at }}
         # Builder runs flatpak on the host over the session bus, which a runner doesn't have
@@ -228,6 +228,18 @@ jobs:
           # anything the build left running or mounted, for a timed-out run
           ps -ef | grep -E '[b]wrap|[r]ofiles|[n]inja|[c]c1' || true
           mount | grep fuse || true
+
+      # a timed-out build keeps running on the host and changes ccache under the cache save
+      - name: Stop what the build left running
+        if: always() && steps.build.outcome != 'skipped'
+        working-directory: .
+        run: |
+          for i in 1 2 3; do
+            pkill -KILL -x flatpak-builder || true
+            pkill -KILL -x bwrap || break
+            sleep 5
+          done
+          ps -ef | grep -E '[b]wrap|[n]inja|[c]c1' || true
 
       - name: ccache stats
         if: always() && steps.build.outcome != 'skipped'
