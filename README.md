@@ -51,6 +51,13 @@ testing a branch before it goes up as a PR, plus `stop_at`, which stops the
 build before a module. A first run with an empty cache can take longer than
 the job allows, so it can be primed in two runs, the first with `stop_at`.
 
+Another repo can run the same night with `workflow_call`, for example on an
+arm64 runner, with its own cache and artifacts. It passes the settings as
+inputs, plus `runner` (default `ubuntu-26.04`), and `tools_repository` and
+`tools_ref` naming this repo and the ref its `uses:` line calls.
+kel-mo/kodi-piers-flatpak-nightly-arm64 does this on `ubuntu-26.04-arm`. A
+change to this workflow on main reaches its nights too.
+
 ## What you get
 
 - `patches`: the night's commits as a `git format-patch` series, based on the
@@ -82,7 +89,9 @@ about 1,100 REST requests, more than the 1,000 an hour a workflow token gets.
 
 The cache keeps the builder's stages, ccache and downloads. Old downloads are
 never removed, so the cache grows slowly; if it nears the 10 GB a repo gets,
-delete it from the Actions tab and the next night starts cold.
+delete it from the Actions tab and the next night starts cold. Only runs of
+main save it: a run of another branch restores main's cache but doesn't save,
+so it can't push main's out.
 
 GitHub turns off scheduled workflows in a public repo after 60 days without
 activity. If the nightly stops, enable it again from the Actions tab.

@@ -77,7 +77,7 @@ else:
     verdict = "**Red**: " + "; ".join(failed or ["the build did not run"]) + "."
 
 out = [
-    f"## {env('TARGET_REPOSITORY', '?')} {env('TARGET_BRANCH', '?')} at {base[:10]}",
+    f"## {env('TARGET_REPOSITORY', '?')} {env('TARGET_BRANCH', '?')} at {base[:10]} on {env('RUNNER_ARCH', '?')}",
     "",
     verdict,
     "",

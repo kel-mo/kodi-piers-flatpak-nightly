@@ -19,6 +19,31 @@ on:
         description: Stop the build before this module, to finish a cold start over several runs
         type: string
         default: ''
+  # another repo runs the night with its own cache and artifacts, e.g. on an arm64 runner
+  workflow_call:
+    inputs:
+      repository:
+        type: string
+        default: ''
+      branch:
+        type: string
+        default: ''
+      kodi_branch:
+        type: string
+        default: ''
+      stop_at:
+        type: string
+        default: ''
+      runner:
+        type: string
+        default: ubuntu-26.04
+      # the caller's checkout would be its own repo: name this one and the ref its uses: line calls
+      tools_repository:
+        type: string
+        default: ''
+      tools_ref:
+        type: string
+        default: ''
   schedule:
     # daily, off the hour; GitHub often starts scheduled runs hours late, and only from the default branch
     - cron: '17 16 * * *'
@@ -32,7 +57,7 @@ concurrency:
 
 jobs:
   nightly:
-    runs-on: ubuntu-26.04
+    runs-on: ${{ inputs.runner || 'ubuntu-26.04' }}
     timeout-minutes: 355
     env:
       # scheduled runs have no inputs, so the repository variables carry each repo's target
@@ -49,6 +74,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: ${{ inputs.tools_repository || github.repository }}
+          ref: ${{ inputs.tools_ref || github.sha }}
           path: nightly
           persist-credentials: false
 
@@ -250,8 +277,9 @@ jobs:
           cc -p | grep -v '(default)' || true
           cc -sv && cc -z || true
 
+      # main only: a branch run would spend the repo's 10 GB and push main's entry out
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && steps.fetch.outcome != 'skipped'
+        if: always() && steps.fetch.outcome != 'skipped' && github.ref == 'refs/heads/main'
         with:
           path: |
             state/cache
