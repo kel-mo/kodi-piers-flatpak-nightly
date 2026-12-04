@@ -102,7 +102,12 @@ jobs:
           sudo apt-get update || true
           sudo apt-get install -y flatpak
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive flathub org.flatpak.Builder org.flathub.flatpak-external-data-checker
+          apps=(org.flatpak.Builder org.flathub.flatpak-external-data-checker)
+          # Flathub can advertise a static delta its CDN doesn't serve yet: then fetch the objects one by one
+          flatpak install --user -y --noninteractive flathub "${apps[@]}" || {
+            echo "::warning::flatpak install failed, retrying without static deltas"
+            flatpak install --user -y --noninteractive --no-static-deltas flathub "${apps[@]}"
+          }
           pipx install uv
           bin=$(pipx environment --value PIPX_BIN_DIR)
           echo "$bin" >> "$GITHUB_PATH"
