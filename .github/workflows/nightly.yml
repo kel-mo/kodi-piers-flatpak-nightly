@@ -282,6 +282,15 @@ jobs:
           cc -p | grep -v '(default)' || true
           cc -sv && cc -z || true
 
+      # each cached directory compressed as the cache stores it, to see where a repo's 10 GB goes
+      - name: Cache sizes
+        if: always() && steps.fetch.outcome != 'skipped'
+        working-directory: .
+        run: |
+          for d in state/cache state/ccache state/checksums state/downloads; do
+            [ -d "$d" ] && echo "$(tar -cf - "$d" | zstd -T0 -q | wc -c | numfmt --to=iec) $d (zstd)"
+          done || true
+
       # main only: a branch run would spend the repo's 10 GB and push main's entry out
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.fetch.outcome != 'skipped' && github.ref == 'refs/heads/main'

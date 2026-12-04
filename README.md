@@ -87,7 +87,8 @@ Updating every add-on fits the workflow's own token only with the add-on
 updater that uses GraphQL (flathub/tv.kodi.Kodi#836). The older one makes
 about 1,100 REST requests, more than the 1,000 an hour a workflow token gets.
 
-The cache keeps the builder's stages, ccache and downloads. Old downloads are
+The cache keeps the builder's stages, ccache and downloads; the Cache sizes
+step prints each one's compressed size. Old downloads are
 never removed, so the cache grows slowly; if it nears the 10 GB a repo gets,
 delete it from the Actions tab and the next night starts cold. Only runs of
 main save it: a run of another branch restores main's cache but doesn't save,
