@@ -1,0 +1,39 @@
+name: Nightly tv.kodi.Kodi beta-own-boxes x86_64
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Flatpak tree to build (empty = this repo's target)
+        type: string
+        default: ''
+      branch:
+        description: Its branch (empty = this repo's target)
+        type: string
+        default: ''
+      stop_at:
+        description: Stop the build before this module, to finish a cold start over several runs
+        type: string
+        default: ''
+  schedule:
+    # daily, off the hour; GitHub often starts scheduled runs hours late, and only from the default branch
+    - cron: '17 16 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    uses: kel-mo/kodi-piers-flatpak-nightly/.github/workflows/nightly.yml@main
+    with:
+      repository: ${{ inputs.repository || 'kel-mo/tv.kodi.Kodi' }}
+      branch: ${{ inputs.branch || 'beta-own-boxes' }}
+      kodi_branch: Piers
+      runner: ubuntu-26.04
+      tools_repository: kel-mo/kodi-piers-flatpak-nightly
+      tools_ref: main
+      stop_at: ${{ inputs.stop_at }}

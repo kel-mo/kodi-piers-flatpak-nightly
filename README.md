@@ -36,27 +36,27 @@ it, and loads every add-on library on the Platform runtime (`ldd` and
 
 ## Settings
 
-Scheduled runs take their target from repository variables, so the same
-workflow file can serve more than one repo:
+Each repo that runs a night has a short caller workflow, `night.yml` in this
+repo, that calls this repo's `nightly.yml` with its target written out:
 
-- `NIGHTLY_REPOSITORY`: the flatpak tree, default `flathub/tv.kodi.Kodi`
-- `NIGHTLY_BRANCH`: its branch, default `beta`
-- `NIGHTLY_KODI_BRANCH`: the Kodi branch whose head is built, default `Piers`
+- `repository`: the flatpak tree, such as `kel-mo/tv.kodi.Kodi`
+- `branch`: its branch
+- `kodi_branch`: the Kodi branch whose head is built, such as `Piers`
+- `runner`: `ubuntu-26.04` or `ubuntu-26.04-arm`
+- `tools_repository` and `tools_ref`: this repo and the ref its `uses:` line
+  calls
 
-While 22.0 is in beta the tree is flathub's `beta` branch. Once 22.0 is final
-and Piers moves to Flathub's stable branch, set `NIGHTLY_BRANCH` to `master`.
+Each repo has its own cache and artifacts. This repo builds
+kel-mo/tv.kodi.Kodi `beta-own-boxes` on x86_64, and
+kel-mo/kodi-piers-flatpak-nightly-arm64 builds it on `ubuntu-26.04-arm`. A
+change to `nightly.yml` on main reaches every repo's next night.
 
-A manual run takes the same three settings as inputs, which is handy for
-testing a branch before it goes up as a PR, plus `stop_at`, which stops the
-build before a module. A first run with an empty cache can take longer than
-the job allows, so it can be primed in two runs, the first with `stop_at`.
-
-Another repo can run the same night with `workflow_call`, for example on an
-arm64 runner, with its own cache and artifacts. It passes the settings as
-inputs, plus `runner` (default `ubuntu-26.04`), and `tools_repository` and
-`tools_ref` naming this repo and the ref its `uses:` line calls.
-kel-mo/kodi-piers-flatpak-nightly-arm64 does this on `ubuntu-26.04-arm`. A
-change to this workflow on main reaches its nights too.
+A manual run of `night.yml` can name another tree and branch, which is handy
+for testing a branch before it goes up as a PR, plus `stop_at`, which stops
+the build before a module. A first run with an empty cache can take longer
+than the job allows, so it can be primed in two runs, the first with
+`stop_at`. Once the cache is warm, don't run main with `stop_at`: a stopped
+build prunes every cached stage after the stop, and main saves that cache.
 
 ## What you get
 
