@@ -28,12 +28,12 @@ concurrency:
 
 jobs:
   nightly:
-    uses: kel-mo/kodi-piers-flatpak-nightly/.github/workflows/nightly.yml@main
+    uses: ./.github/workflows/nightly.yml
     with:
       repository: ${{ inputs.repository || 'kel-mo/tv.kodi.Kodi' }}
       branch: ${{ inputs.branch || 'beta-own-boxes' }}
       kodi_branch: Piers
       runner: ubuntu-26.04
       tools_repository: kel-mo/kodi-piers-flatpak-nightly
-      tools_ref: main
+      tools_ref: ${{ github.sha }}
       stop_at: ${{ inputs.stop_at }}

@@ -58,12 +58,14 @@ kel-mo/kodi-piers-flatpak-nightly-arm64 builds it on `ubuntu-26.04-arm`.
 kel-mo/kodi-master-flatpak-nightly builds Kodi master, and PRs for it, on both. A
 change to `nightly.yml` on main reaches every repo's next night.
 
-A manual run of `night.yml` can name another tree and branch, which is handy
-for testing a branch before it goes up as a PR, plus `stop_at`, which stops
-the build before a module. A first run with an empty cache can take longer
-than the job allows, so it can be primed in two runs, the first with
-`stop_at`. Once the cache is warm, don't run main with `stop_at`: a stopped
-build prunes every cached stage after the stop, and main saves that cache.
+A manual run of `night.yml` from a branch of this repo uses that branch's
+workflow and tools, so a Dependabot PR can be tried before it is merged. It can
+also name another tree and branch, which is handy for testing a branch before
+it goes up as a PR, plus `stop_at`, which stops the build before a module. A
+first run with an empty cache can take longer than the job allows, so it can be
+primed in two runs, the first with `stop_at`. Once the cache is warm, don't run
+main with `stop_at`: a stopped build prunes every cached stage after the stop,
+and main saves that cache.
 
 ## What you get
 
