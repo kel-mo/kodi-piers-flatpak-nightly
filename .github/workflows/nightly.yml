@@ -13,6 +13,14 @@ on:
       kodi_branch:
         type: string
         required: true
+      # an xbmc PR to merge into the head of kodi_branch
+      pr:
+        type: string
+        default: ''
+      # build-dev builds only the tree's addons-dev.txt add-ons
+      make_target:
+        type: string
+        default: build
       stop_at:
         type: string
         default: ''
@@ -38,6 +46,9 @@ jobs:
       TARGET_REPOSITORY: ${{ inputs.repository }}
       TARGET_BRANCH: ${{ inputs.branch }}
       KODI_BRANCH: ${{ inputs.kodi_branch }}
+      PR: ${{ inputs.pr }}
+      MAKE_TARGET: ${{ inputs.make_target }}
+      MANIFEST: ${{ inputs.make_target == 'build-dev' && 'tv.kodi.Kodi.dev.yml' || 'tv.kodi.Kodi.yml' }}
       STOP_AT: ${{ inputs.stop_at }}
       STATE_DIR: ${{ github.workspace }}/state
       TOOLS: ${{ github.workspace }}/nightly/tools
@@ -142,11 +153,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          make update-addons && exit 0
+          ids=
+          [ "$MAKE_TARGET" != build-dev ] || ids=$(sed 's/#.*//' addons-dev.txt | xargs)
+          make update-addons UPDATE_ADDONS="$ids" && exit 0
           echo "::warning::update-addons failed, retrying from a clean tree"
           git reset -q --hard HEAD && git clean -fdq
           sleep 60
-          make update-addons
+          make update-addons UPDATE_ADDONS="$ids"
 
       - name: Commit the add-on updates
         if: always() && steps.base.outcome == 'success'
@@ -170,6 +183,24 @@ jobs:
           OUTCOME: ${{ steps.kodi.outcome }}
           NEW: ${{ steps.kodi.outputs.new }}
         run: '"$TOOLS/commit-step.sh" "$OUTCOME" "kodi: update to githash ${NEW:0:10}"'
+
+      - name: Merge the PR
+        id: pr
+        if: inputs.pr != ''
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          out=$(python3 -I "$TOOLS/kodi_pr.py" "$PR" "$KODI_BRANCH")
+          echo "xbmc#$PR: $out"
+          echo "head=${out%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the PR
+        if: always() && steps.base.outcome == 'success' && inputs.pr != ''
+        env:
+          OUTCOME: ${{ steps.pr.outcome }}
+          HEAD: ${{ steps.pr.outputs.head }}
+        run: '"$TOOLS/commit-step.sh" "$OUTCOME" "kodi: add xbmc#$PR at ${HEAD:0:10}"'
 
       # Kodi's patches on the new commit: ones it already has are dropped, one that no longer applies
       # ends the night here rather than hours into the build
@@ -200,15 +231,21 @@ jobs:
           [ "$CARRIES" != conflict ] || [ -n "$at" ] || at=kodi
           echo "at=$at" >> "$GITHUB_OUTPUT"
 
+      - name: Write the dev manifest
+        if: inputs.make_target == 'build-dev'
+        run: python3 tools/gen_dev_manifest.py tv.kodi.Kodi.yml addons-dev.txt "$MANIFEST"
+
       # fetching apart from the build, so a mirror timeout reads as one, and retried
       - name: Fetch the sources
         id: fetch
+        # without the PR there is nothing to test
+        if: inputs.pr == '' || steps.pr.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 30
         run: |
           for i in 1 2 3; do
             dbus-run-session -- flatpak run org.flatpak.Builder --user --install-deps-from=flathub --download-only \
-              --state-dir="$STATE_DIR" build-dir tv.kodi.Kodi.yml && exit 0
+              --state-dir="$STATE_DIR" build-dir "$MANIFEST" && exit 0
             echo "::warning::fetch attempt $i failed"
             [ "$i" = 3 ] || sleep 60
           done
@@ -224,7 +261,7 @@ jobs:
         # Builder runs flatpak on the host over the session bus, which a runner doesn't have
         run: |
           [[ $STOP =~ ^[A-Za-z0-9._+-]*$ ]] || { echo "bad stop_at: $STOP"; exit 1; }
-          dbus-run-session -- make build BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download${STOP:+ --stop-at=$STOP}"
+          dbus-run-session -- make "$MAKE_TARGET" ${PR:+"BRANCH=pr$PR"} BUILDER_FLAGS="--state-dir=$STATE_DIR --install-deps-from=flathub --disable-download${STOP:+ --stop-at=$STOP}"
 
       - name: Disk use
         if: always()
@@ -265,9 +302,10 @@ jobs:
             [ -d "$d" ] && echo "$(tar -cf - "$d" | zstd -T0 -q | wc -c | numfmt --to=iec) $d (zstd)"
           done || true
 
-      # main only: a branch run would spend the repo's 10 GB and push main's entry out
+      # main only, and never a PR: it would spend the repo's 10 GB, push main's entry out,
+      # and leave objects built from unreviewed code for the next night
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && steps.fetch.outcome != 'skipped' && github.ref == 'refs/heads/main'
+        if: always() && steps.fetch.outcome != 'skipped' && github.ref == 'refs/heads/main' && inputs.pr == ''
         with:
           path: |
             state/cache
@@ -306,7 +344,7 @@ jobs:
         run: |
           tar -cf "$RUNNER_TEMP/kodi-repo.tar" repo
           kodi=$(python3 -I "$TOOLS/kodi_head.py" --current)
-          echo "name=tv.kodi.Kodi-${TARGET_BRANCH//\//-}-${kodi:0:10}-$RUNNER_ARCH-repo" >> "$GITHUB_OUTPUT"
+          echo "name=tv.kodi.Kodi-${TARGET_BRANCH//\//-}${PR:+-pr$PR}-${kodi:0:10}-$RUNNER_ARCH-repo" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.pack.outcome == 'success'
@@ -319,7 +357,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.build.outcome != 'skipped'
         with:
-          name: build-logs
+          name: build-logs-${{ runner.arch }}
           path: |
             tree/build.log
             state/build/*/config.log
@@ -343,7 +381,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.patches.outputs.count != '' && steps.patches.outputs.count != '0'
         with:
-          name: patches
+          name: patches-${{ runner.arch }}
           path: ${{ runner.temp }}/patches
           retention-days: 7
 
@@ -354,6 +392,7 @@ jobs:
           OUT_SOURCES: ${{ steps.sources.outcome }}
           OUT_ADDONS: ${{ steps.addons.outcome }}
           OUT_KODI: ${{ steps.kodi.outcome }}
+          OUT_PR: ${{ steps.pr.outcome }}
           OUT_CARRIES: ${{ steps.carries.outcome }}
           BUILD_STOP: ${{ steps.stop.outputs.at }}
           CARRIES_FILE: ${{ runner.temp }}/carries.txt

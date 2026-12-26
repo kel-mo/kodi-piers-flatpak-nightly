@@ -7,14 +7,16 @@ import subprocess
 import sys
 
 env = os.environ.get
+PR = env("PR", "")
 STEPS = [
     ("sources", "Sources (make update-sources)"),
     ("addons", "Add-ons (make update-addons)"),
     ("kodi", f"Kodi (head of {env('KODI_BRANCH', '?')})"),
+    *([("pr", f"xbmc#{PR} merged into that commit")] if PR else []),
     ("carries", "Kodi's patches on that commit"),
     ("lint", "Checker lint"),
     ("fetch", "Fetch the sources"),
-    ("build", "Build (make build, kodi-test, metainfo)"),
+    ("build", f"Build (make {env('MAKE_TARGET', 'build')}, kodi-test, metainfo)"),
     ("install", "Install the built repo"),
     ("health", "Add-on libraries (ldd + dlopen)"),
 ]
@@ -49,6 +51,8 @@ for line in commits.splitlines():
         names = sorted(os.path.basename(p) for p in git("show", "--name-only", "--format=", sha).splitlines()
                        if p.endswith(".patch"))
         change["carries"] = "dropped, already in Kodi: " + ", ".join(names)
+    elif PR and subject.startswith(f"kodi: add xbmc#{PR} "):
+        change["pr"] = subject.removeprefix("kodi: ")
     elif subject.startswith("kodi:"):
         old, new = env("KODI_OLD", ""), env("KODI_NEW", "")
         change["kodi"] = (f"[{old[:10]} → {new[:10]}](https://github.com/xbmc/xbmc/compare/{old}...{new})"
@@ -79,6 +83,7 @@ else:
 out = [
     f"## {env('TARGET_REPOSITORY', '?')} {env('TARGET_BRANCH', '?')} at {base[:10]} on {env('RUNNER_ARCH', '?')}",
     "",
+    *([f"With [xbmc#{PR}](https://github.com/xbmc/xbmc/pull/{PR})", ""] if PR else []),
     verdict,
     "",
     "| Step | Outcome | Change |",
@@ -89,7 +94,7 @@ for key, label in STEPS:
 out += ["", "### Commits", "", "```", commits or "(none)", "```", ""]
 if commits:
     out += [
-        f"The `patches` artifact holds these commits as a series on {base} (see `base-commit:`).",
+        f"The `patches-{env('RUNNER_ARCH', '?')}` artifact holds these commits as a series on {base} (see `base-commit:`).",
         "Apply them on that commit of the branch with `git am`, then reset the author:",
         f"`git rebase --exec 'git commit --amend --no-edit --reset-author' {base[:10]}`.",
     ]

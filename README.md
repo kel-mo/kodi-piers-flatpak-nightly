@@ -45,10 +45,17 @@ repo, that calls this repo's `nightly.yml` with its target written out:
 - `runner`: `ubuntu-26.04` or `ubuntu-26.04-arm`
 - `tools_repository` and `tools_ref`: this repo and the ref its `uses:` line
   calls
+- `make_target`: `build`, or `build-dev` to build only the add-ons in the
+  tree's `addons-dev.txt`
+- `pr`: an open xbmc PR to merge into the head of `kodi_branch`. It is added as
+  a patch, the build installs as the `pr<number>` flatpak branch, and its cache
+  is never saved. A PR that conflicts, is closed or is for another branch ends
+  the run before the build
 
 Each repo has its own cache and artifacts. This repo builds
 kel-mo/tv.kodi.Kodi `beta-own-boxes` on x86_64, and
-kel-mo/kodi-piers-flatpak-nightly-arm64 builds it on `ubuntu-26.04-arm`. A
+kel-mo/kodi-piers-flatpak-nightly-arm64 builds it on `ubuntu-26.04-arm`.
+kel-mo/kodi-master-flatpak-nightly builds Kodi master, and PRs for it, on both. A
 change to `nightly.yml` on main reaches every repo's next night.
 
 A manual run of `night.yml` can name another tree and branch, which is handy
@@ -60,11 +67,11 @@ build prunes every cached stage after the stop, and main saves that cache.
 
 ## What you get
 
-- `patches`: the night's commits as a `git format-patch` series, based on the
+- `patches-<arch>`: the night's commits as a `git format-patch` series, based on the
   tree commit it started from
-- `tv.kodi.Kodi-<branch>-<kodi>-<arch>-repo`: the built flatpak repo, kept for
+- `tv.kodi.Kodi-<branch>[-pr<number>]-<kodi>-<arch>-repo`: the built flatpak repo, kept for
   seven days
-- `build-logs`: the builder's output, plus the configure logs of a module that
+- `build-logs-<arch>`: the builder's output, plus the configure logs of a module that
   failed, kept for seven days
 - the run summary: the starting commit, what each step changed and how it
   went, and whether the night was green
@@ -74,7 +81,7 @@ summary, reset the author and push to your branch:
 
 ```
 git switch -c beta-updates <commit>
-git am patches/*.patch
+git am patches-X64/*.patch
 git rebase --exec 'git commit --amend --no-edit --reset-author' <commit>
 ```
 
